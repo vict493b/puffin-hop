@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Puffin Hop</title>
+<meta name="claude:search" content="Puffin Hop is a one-button arcade game in the style of Flappy Bird. Tap, click or press Space to flap a puffin through gaps between sea rocks, score a point for each gap, and try to beat your best.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #12263a; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; border-radius: 8px; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Puffin Hop game. Press Space or tap to flap."></canvas>
+<script>
+const W = 400, H = 600, SEA = 540;
+const GRAVITY = 1500, FLAP = -430, ROCK_W = 70, SPACING = 220, BIRD_X = 110, R = 15;
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  const scale = Math.min(innerWidth / W, innerHeight / H);
+  const dpr = devicePixelRatio || 1;
+  canvas.style.width = W * scale + 'px';
+  canvas.style.height = H * scale + 'px';
+  canvas.width = Math.round(W * scale * dpr);
+  canvas.height = Math.round(H * scale * dpr);
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+let best = 0, muted = false;
+try { best = Number(localStorage.getItem('puffinHopBest')) || 0; } catch (e) {}
+
+let s; // whole game state, kept as plain data
+function reset() {
+  s = { mode: 'ready', y: 280, vy: 0, score: 0, rocks: [], scroll: 0, t: 0, overAt: 0 };
+}
+
+let audio;
+function beep(freq, dur, type = 'square', slide = 0) {
+  if (muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume();
+    const o = audio.createOscillator(), g = audio.createGain(), now = audio.currentTime;
+    o.type = type;
+    o.frequency.setValueAtTime(freq, now);
+    o.frequency.linearRampToValueAtTime(freq + slide, now + dur);
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    o.connect(g).connect(audio.destination);
+    o.start(now);
+    o.stop(now + dur);
+  } catch (e) {}
+}
+
+function flap() {
+  if (s.mode === 'paused') { s.mode = 'play'; return; }
+  if (s.mode === 'over') {
+    if (s.t - s.overAt > 0.5) reset();
+    return;
+  }
+  s.mode = 'play';
+  s.vy = FLAP;
+  beep(320, 0.09, 'triangle', 220);
+}
+
+function addRock(x) {
+  const gap = Math.max(130, 170 - s.score * 1.5);
+  const top = 60 + Math.random() * (SEA - gap - 120);
+  s.rocks.push({ x, top, gap, passed: false });
+}
+
+function die() {
+  s.mode = 'over';
+  s.overAt = s.t;
+  beep(220, 0.35, 'sawtooth', -160);
+  if (s.score > best) {
+    best = s.score;
+    try { localStorage.setItem('puffinHopBest', best); } catch (e) {}
+  }
+}
+
+function hits(rx, ry, rw, rh) {
+  const dx = BIRD_X - Math.max(rx, Math.min(BIRD_X, rx + rw));
+  const dy = s.y - Math.max(ry, Math.min(s.y, ry + rh));
+  return dx * dx + dy * dy < (R - 2) * (R - 2);
+}
+
+function update(dt) {
+  if (s.mode === 'paused') return;
+  s.t += dt;
+  const speed = Math.min(230, 150 + s.score * 2.5);
+
+  if (s.mode === 'ready') {
+    s.y = 280 + Math.sin(s.t * 4) * 8;
+    s.scroll += speed * dt;
+    return;
+  }
+
+  s.vy = Math.min(s.vy + GRAVITY * dt, 600);
+  s.y += s.vy * dt;
+  if (s.y < R) { s.y = R; s.vy = 0; }
+
+  if (s.mode === 'over') {
+    s.y = Math.min(s.y, SEA);
+    return;
+  }
+
+  s.scroll += speed * dt;
+  for (const r of s.rocks) {
+    r.x -= speed * dt;
+    if (!r.passed && r.x + ROCK_W < BIRD_X) {
+      r.passed = true;
+      s.score++;
+      beep(660, 0.12, 'square', 330);
+    }
+    if (hits(r.x, -50, ROCK_W, r.top + 50) || hits(r.x, r.top + r.gap, ROCK_W, SEA)) die();
+  }
+  s.rocks = s.rocks.filter(r => r.x > -ROCK_W - 10);
+  const last = s.rocks[s.rocks.length - 1];
+  if (!last) addRock(W + 40);
+  else if (last.x < W - SPACING) addRock(last.x + SPACING);
+
+  if (s.y > SEA - R && s.mode === 'play') die();
+}
+
+function ellipse(x, y, rx, ry, color, rot = 0) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawRock(x, y, h) {
+  ctx.fillStyle = '#5b5566';
+  ctx.fillRect(x, y, ROCK_W, h);
+  ctx.fillStyle = '#726b7e';
+  ctx.fillRect(x + 8, y, 14, h);
+  ctx.fillStyle = '#454050';
+  ctx.fillRect(x + ROCK_W - 14, y, 14, h);
+}
+
+function cap(x, y) {
+  ctx.fillStyle = '#5f9e5a';
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x - 5, y - 8, ROCK_W + 10, 16, 8) : ctx.rect(x - 5, y - 8, ROCK_W + 10, 16);
+  ctx.fill();
+}
+
+function drawPuffin() {
+  ctx.save();
+  ctx.translate(BIRD_X, s.y);
+  ctx.rotate(s.mode === 'ready' ? 0 : Math.max(-0.4, Math.min(1.2, s.vy / 500)));
+  ellipse(0, 0, 18, 15, '#1d1d28');
+  ellipse(3, 4, 12, 10, '#fff');
+  ellipse(7, -5, 9, 8, '#fff');
+  ellipse(9, -6, 2.5, 2.5, '#1d1d28');
+  ctx.fillStyle = '#f2792b';
+  ctx.beginPath();
+  ctx.moveTo(14, -7); ctx.lineTo(29, 0); ctx.lineTo(13, 5);
+  ctx.fill();
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillRect(14, -6, 3, 10);
+  const wing = s.mode === 'over' ? 0 : Math.sin(s.t * (s.vy < 0 ? 30 : 12));
+  ellipse(-7, wing * 4, 10, 6, '#343447', wing * 0.5);
+  ctx.restore();
+}
+
+function text(str, x, y, size, color = '#fff') {
+  ctx.font = `800 ${size}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.lineWidth = size / 6;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#12263a';
+  ctx.strokeText(str, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+}
+
+function draw() {
+  const sky = ctx.createLinearGradient(0, 0, 0, SEA);
+  sky.addColorStop(0, '#6bb8e8');
+  sky.addColorStop(1, '#ffe3bd');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  ellipse(320, 90, 34, 34, '#fff2b0');
+  for (let i = 0; i < 4; i++) {
+    const x = ((i * 150 - s.scroll * 0.2) % 600 + 600) % 600 - 100;
+    const y = 80 + (i % 3) * 70;
+    ellipse(x, y, 34, 14, '#ffffffcc');
+    ellipse(x + 20, y - 8, 22, 16, '#ffffffcc');
+  }
+
+  for (const r of s.rocks) {
+    drawRock(r.x, 0, r.top);
+    cap(r.x, r.top - 6);
+    drawRock(r.x, r.top + r.gap, SEA - r.top - r.gap);
+    cap(r.x, r.top + r.gap + 6);
+  }
+
+  drawPuffin();
+
+  ctx.fillStyle = '#2b7a9e';
+  ctx.fillRect(0, SEA, W, H - SEA);
+  ctx.strokeStyle = '#bfe9f5';
+  ctx.lineWidth = 3;
+  for (let row = 0; row < 3; row++) {
+    const off = (s.scroll * (1 - row * 0.15)) % 50;
+    for (let x = -off; x < W + 50; x += 50) {
+      ctx.beginPath();
+      ctx.arc(x + row * 17, SEA + 4 + row * 20, 14, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  if (s.mode === 'ready') {
+    text('Puffin Hop', W / 2, 150, 48);
+    text('Tap, click or press Space', W / 2, 380, 22);
+    text('P pause  ·  M mute', W / 2, 412, 16);
+    if (best) text('Best: ' + best, W / 2, 450, 20, '#ffd23f');
+  } else if (s.mode === 'over') {
+    text('Splash!', W / 2, 200, 48);
+    text('Score: ' + s.score, W / 2, 260, 30);
+    text('Best: ' + best, W / 2, 300, 24, '#ffd23f');
+    if (s.t - s.overAt > 0.5) text('Tap to try again', W / 2, 370, 22);
+  } else {
+    text(s.score, W / 2, 80, 52);
+    if (s.mode === 'paused') text('Paused — tap to resume', W / 2, 300, 24);
+  }
+  if (muted) text('muted', W - 36, 24, 14);
+}
+
+canvas.addEventListener('pointerdown', e => { e.preventDefault(); flap(); });
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) flap();
+  } else if (e.code === 'KeyP') {
+    if (s.mode === 'play') s.mode = 'paused';
+    else if (s.mode === 'paused') s.mode = 'play';
+  } else if (e.code === 'KeyM') {
+    muted = !muted;
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && s.mode === 'play') s.mode = 'paused';
+});
+
+function start(saved) {
+  reset();
+  if (saved && saved.game) {
+    s = saved.game;
+    muted = saved.muted;
+    if (s.mode === 'play') s.mode = 'paused';
+  }
+  const STEP = 1 / 120;
+  let prev = performance.now(), acc = 0;
+  requestAnimationFrame(function frame(now) {
+    acc += Math.min(0.1, Math.max(0, (now - prev) / 1000));
+    prev = now;
+    while (acc >= STEP) { update(STEP); acc -= STEP; }
+    draw();
+    requestAnimationFrame(frame);
+  });
+}
+window.claude?.hot?.snapshot(() => ({ game: s, muted }));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);
+</script>
+</body>
+</html>
